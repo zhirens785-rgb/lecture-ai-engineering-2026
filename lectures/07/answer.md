@@ -209,6 +209,25 @@ Changes to Outputs:
 - 動作の結果（Lambda のログなど）：
 - 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
 
+### 発展1 の記録
+
+- 接続先と、使ったモデル：Google Gemini API（`gemini-3.5-flash-lite`）
+- API の仕様（認証・リクエストとレスポンスの形）：
+  - エンドポイント：`POST https://generativelanguage.googleapis.com/v1beta/models/<モデル>:generateContent`
+  - 認証：HTTP ヘッダー `x-goog-api-key` に API キーを設定
+  - リクエスト：`contents`（`role` は `user` と `model`、`parts: [{"text": ...}]`）と `generationConfig`（`maxOutputTokens`、`temperature`、`topP`）
+  - レスポンス：回答本文は `candidates[0].content.parts[0].text`、トークン数は `usageMetadata`
+- API キーの渡し方：Terraform の変数や state に平文を残さないため、AWS CLI（`aws secretsmanager create-secret`）で AWS Secrets Manager（`simplechat/gemini-api-key`）に直接登録し、`lambda.tf` では `data "aws_secretsmanager_secret"` で ARN のみを参照して Lambda の環境変数 `GEMINI_API_KEY_SECRET_ARN` と対象シークレット限定の `secretsmanager:GetSecretValue` 権限を付与した。`index.py` では `boto3.client("secretsmanager").get_secret_value()` で取得し、グローバル変数にキャッシュして再利用した。
+- 観測した失敗と、その原因・修正の根拠：Codespaces 再開直後に `aws secretsmanager create-secret` を実行した際、`NoCredentials: Unable to locate credentials` が発生した。セッション切れにより AWS SSO の認証情報が無効になっていたことが原因であり、`aws sso login --use-device-code --profile lecture-practical-ai-engineering` で再ログインし `export AWS_PROFILE=lecture-practical-ai-engineering` を設定したことで解消した。
+- 動作の結果（Lambda のログなど）：
+  - `Using model: gemini-3.5-flash-lite`
+  - `Calling Gemini API with payload: {"contents": [{"role": "user", "parts": [{"text": "桃太郎の話を3行で教えて"}]}], "generationConfig": {"maxOutputTokens": 512, "temperature": 0.7, "topP": 0.9}}`
+  - `Gemini response: {"candidates": [{"content": {"parts": [{"text": "おばあさんが川から拾った桃から生まれた桃太郎が、犬・猿・キジを仲間に従えて鬼ヶ島へ向かいます。\n道中で仲間と協力しながら鬼たちを成敗し、見事に宝物を取り返します。\n最後は村へ無事に帰り、おじいさんやおばあさんと一緒に末永く幸せに暮らしました。"}], "role": "model"}, "finishReason": "STOP", "index": 0}], "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 83, "totalTokenCount": 92}}`
+  - チャット画面からも正常に回答が返り、API キーがコード・state・ログに出力されないことを確認した。
+- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+  - `Plan: 0 to add, 1 to change, 1 to destroy.`
+  - `Using model: us.amazon.nova-lite-v1:0`
+
 ### 発展2 の記録
 
 <!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
@@ -226,11 +245,69 @@ Changes to Outputs:
 - 2-2 ③ 切り替えの報告と、自分の判断：
 - 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
 
+
+### 発展2 の記録
+
+<!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
+
+- 2-1 判断の基準（Green を出す前に決めたもの）：エラーが 0 件、応答時間（コールドスタートを除く）が Blue の 2 倍を超えない、回答が質問に沿っている。Green の呼び出しが 3 件未満なら 30 回の呼び出しを追加する。
+- 2-1 Green の変更：`terraform.tfvars` の `model_id` を `"us.amazon.nova-lite-v1:0"` から `"us.amazon.nova-micro-v1:0"` に変更し、`stable_version = "1"`、`canary_weight = 0.1` を設定。
+- 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
+  - エイリアス化：`Plan: 3 to add, 3 to change, 2 to destroy.`
+  - カナリア：`Plan: 0 to add, 2 to change, 0 to destroy.`
+  - 切り替え：`Plan: 0 to add, 1 to change, 0 to destroy.`
+  - 切り戻し：`Plan: 0 to add, 1 to change, 0 to destroy.`
+- 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
+  - 回数：バージョン 1（Blue）が 27 回、バージョン 2（Green）が 3 回
+  - ログで見た違い：バージョン 1 は `Using model: us.amazon.nova-lite-v1:0`、バージョン 2 は `Using model: us.amazon.nova-micro-v1:0` が出力された。エラーは両バージョンとも 0 件（すべて `stopReason: "end_turn"`）。コールドスタートを除いた応答時間（`Duration`）は、バージョン 1 が 415〜997 ms、バージョン 2 が 477.93 ms・697.21 ms であり、応答速度・回答内容ともに基準を満たしていた。
+- 2-1 切り替えたか、切り戻したか、その理由：すべての判断基準（エラー 0 件、応答時間が Blue の 2 倍以内、回答品質が正常、Green 呼び出し 3 件以上）を満たしたため、いったん全トラフィックをバージョン 2 へ切り替えた。その後、手順どおり緊急復旧の検証としてバージョン 1 への切り戻しを実施した。
+- 2-1 切り戻しにかかった時間：`real 0m28.264s`（うち `aws_lambda_alias.live` の更新自体は 1 秒）
+- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
+  - `terraform plan` では実物とコードのずれが検出され、`aws_lambda_alias.live` の `function_version = "2" -> "1"`（`Plan: 0 to add, 1 to change, 0 to destroy.`）が表示された。
+  - コード（Terraform）側にそろえた（`terraform apply` を実行して実物をバージョン 1 に戻した）。緊急時は CLI による即時対応が有効だが、最終的には構成管理の「正」であるコードと実物を一致させておかないと、次回以降のデプロイ時に意図しない巻き戻りやドリフトによる障害につながるため。
+- 2-2 使った AI と、指示（貼り付け）：
+  - 使った AI：VS Code の GitHub Copilot（エージェントモード / Interactive モード、手動コマンド承認設定）
+  - 指示（貼り付け）：
+    ```text
+    simplechat の Lambda を、エイリアス live の重み付けで Blue/Green に切り替える作業を手伝ってください。
+    作業するディレクトリは simplechat/terraform です。手順は lectures/07/problem.md の「2-1」と同じです。
+
+    Green の変更：index.py の maxTokens を 16 にする（わざと小さくして、回答が途中で切れる Green にする）
+    判断の基準：エラーが 0 件、応答時間が Blue の 2 倍を超えない、回答が途中で切れない（ログの stopReason が max_tokens でない）
+
+    次のルールを必ず守ってください。
+    - 次の 3 か所では作業を止めて報告し、私が「承認」と書くまで先に進まない
+      1. Green を出す terraform apply の前（plan の結果を報告する）
+      2. カナリアの確認のあと（バージョンごとの回数・エラー・応答時間を表にし、切り替えか切り戻しかを、理由とともに提案する）
+      3. 切り替え（または切り戻し）の terraform apply の前
+    - terraform apply には、私が承認した plan のファイルだけを渡す。-auto-approve は使わない
+    - terraform destroy、terraform state のコマンド、force-unlock、AWS の設定の変更はしない
+    - 変更してよいファイルは terraform.tfvars と、Green の変更に必要なファイルだけ
+    - アカウント ID・メールアドレス・トークンを報告に書かない
+    - 分からないこと、想定と違うことがあれば、推測で進めずに止めて質問する
+    ```
+- 2-2 ① デプロイの報告と、自分の判断：
+  - AI の報告：変更対象は `index.py`（`maxTokens` を 16 に変更）と `terraform.tfvars`（`stable_version = "3"`, `canary_weight = 0.1`）。`canary-green.tfplan` の件数は `0 added, 2 changed, 0 destroyed`（`aws_lambda_function.chat` と `aws_lambda_alias.live` の変更のみ、削除・置換なし）であることを報告し、適用前で停止した。
+  - 自分の判断：アカウント ID や機密情報が含まれていないこと、変更内容が意図どおりであることを確認して「承認」した。なお Copilot 側の実行環境には AWS 認証情報が引き継がれていなかったため、承認済み plan（`canary-green.tfplan`）の `terraform apply` は認証済みの別ターミナルで手動実行した。
+- 2-2 ② カナリアの状況の報告と、自分の判断：
+  - AI の報告：30回呼び出しの結果、Version 3（Blue）が 27回（暖機後平均 約596 ms、例外エラー 0件、全27件 `stopReason: end_turn`）、Version 4（Green）が 3回（暖機後平均 約401 ms、例外エラー 0件、全3件 `stopReason: max_tokens` で回答が途中で切れている）と表で整理。応答時間は基準内だが回答品質の基準を満たさないため「切り替えず、Blue のバージョン3へ切り戻す」と提案した。
+  - 自分の判断：ログの `stopReason: max_tokens` を根拠に品質不良を正しく検知できていたため、提案どおり切り戻しを「承認」した。
+- 2-2 ③ 切り替えの報告と、自分の判断：
+  - AI の報告：切り戻し用 plan（`rollback-blue.tfplan`）の内容を `0 added, 1 changed, 0 destroyed`（`aws_lambda_alias.live` の `routing_config` を削除し、Version 4 への10%振り分けを解除、削除・置換なし）と報告して停止。適用後、30回の呼び出しすべてが Version 3 に戻ったこと、およびローカルの `terraform.tfvars` の `canary_weight` も `0` に合わせてリモート状態と同期したことを報告した。
+  - 自分の判断：plan 内容を確認して「承認」し、認証済みターミナルで `terraform apply rollback-blue.tfplan` を実行して `30 3` を確認。さらにローカル `terraform.tfvars` の `canary_weight = 0` への同期も承認して完了とした。
+- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+  - AI の誤り・ルールに反した動き：
+    1. 許可されていないファイルである `lectures/07/problem.md` に 1 行の差分（`+1 -1`）を発生させてしまった（最後に Undo で元に戻した）。
+    2. Copilot のサブシェル環境に AWS 認証情報が引き継がれておらず、AI 自身では `terraform plan` や `terraform apply` を直接完了できなかったため、認証済みターミナルで生成・実行した出力からアカウント ID やメールアドレスを手動で除外して AI に渡す必要があった。
+  - 自分で行った 2-1 との違い：
+    - 2-1 ではコマンド入力・ログ集計・異常判断のすべてを自分で手を動かして行ったが、2-2 ではファイル編集・plan 差分解析・ログの集計表作成と切り戻し提案・ローカル `terraform.tfvars` のドリフト検知までを AI が自動化し、人間は「計画内容の妥当性確認」「承認の意思決定」「認証が必要な本番適用コマンドの実行」というガバナンス（Human-in-the-Loop）に集中できた。
 ## 片付け
 
 <!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
      期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
 
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
-- `terraform destroy` の最後の行：
-- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
+## 片付け
+
+- 片付けの状況：済
+- `terraform destroy` の最後の行：`Destroy complete! Resources: 37 destroyed.`
+- state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：`バケット simplechat-tfstate-XXXXXXXXXXXX-us-east-1 を削除しました。`
